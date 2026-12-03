@@ -5,7 +5,7 @@
 **Requirements Baseline:** RiskLoop SRD v1.1 (FR-05..FR-07, FR-14..FR-16, FR-17..FR-20)  
 **Locked Inputs:**
 - Selected Task Set: `Cap On Liability`, `Anti-Assignment`, `Termination For Convenience`
-- Canonical Split Map: [`data/splits/contract_split_map.json`](file:///c:/Users/aayushi/OneDrive/Documents/RiskLoop/data/splits/contract_split_map.json) (Seed 42, 357 Train / 76 Val / 77 Test)
+- Canonical Split Map: [`data/splits/contract_split_map.json`](../data/splits/contract_split_map.json) (Seed 42, 357 Train / 76 Val / 77 Test)
 
 ---
 

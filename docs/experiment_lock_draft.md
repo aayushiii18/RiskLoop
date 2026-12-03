@@ -34,7 +34,7 @@ The RiskLoop 12-run experiment will evaluate the following three selected tasks,
 
 ## 3. Contract Partitioning & Split Map (LOCKED)
 
-- **Split Map Artifact:** [`data/splits/contract_split_map.json`](file:///c:/Users/aayushi/OneDrive/Documents/RiskLoop/data/splits/contract_split_map.json)
+- **Split Map Artifact:** [`data/splits/contract_split_map.json`](../data/splits/contract_split_map.json)
 - **Split Parameters:** Seed `42`, 70% Train (357 contracts) / 15% Val (76 contracts) / 15% Test (77 contracts).
 - **Leakage Audit Status:** **PASSED** (0 contract overlap across partitions).
 - **Partitioning Unit:** Contracts are the sole independent partitioning unit; all annotations for contract $C_i$ remain strictly within $C_i$'s split.

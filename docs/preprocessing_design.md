@@ -5,7 +5,7 @@
 **Requirements Baseline:** RiskLoop SRD v1.1  
 **Locked Inputs:**
 - Selected Task Set: `Cap On Liability`, `Anti-Assignment`, `Termination For Convenience`
-- Canonical Split Map: [`data/splits/contract_split_map.json`](file:///c:/Users/aayushi/OneDrive/Documents/RiskLoop/data/splits/contract_split_map.json) (Seed 42, 357 Train / 76 Val / 77 Test)
+- Canonical Split Map: [`data/splits/contract_split_map.json`](../data/splits/contract_split_map.json) (Seed 42, 357 Train / 76 Val / 77 Test)
 
 ---
 
@@ -136,7 +136,7 @@ Mapping raw character offsets `(char_start, char_end)` to token indices `(token_
 
 1. **Contract Partition Invariant:**
    $$\text{Contract } C_i \in \text{Partition } P \implies \forall \text{ Chunk } K \in C_i, K \in \text{Partition } P$$
-   All chunks derived from contract $C_i$ inherit $C_i$'s partition assignment from [`data/splits/contract_split_map.json`](file:///c:/Users/aayushi/OneDrive/Documents/RiskLoop/data/splits/contract_split_map.json). Zero cross-partition chunk leakage.
+   All chunks derived from contract $C_i$ inherit $C_i$'s partition assignment from [`data/splits/contract_split_map.json`](../data/splits/contract_split_map.json). Zero cross-partition chunk leakage.
 2. **Deterministic Chunk Identifier:**
    $$\text{chunk\_id} = \text{f"{contract\_id}\_\_chunk\_\{chunk\_index:04d\}"}$$
 
