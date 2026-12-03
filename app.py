@@ -4,6 +4,7 @@ SRD Traceability: Portfolio Interface, FR-14..FR-16, FR-21, FR-22, NFR-06..NFR-0
 """
 
 import sys
+import json
 import html
 from pathlib import Path
 import streamlit as st
@@ -12,7 +13,7 @@ import streamlit as st
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 
 from riskloop.inference.predictor import RiskLoopPredictor
-from riskloop.inference.loader import REPRESENTATIVE_RUN_MAPPING
+from riskloop.inference.loader import ModelLoader, REPRESENTATIVE_RUN_MAPPING
 
 # Page Configuration
 st.set_page_config(
@@ -120,13 +121,31 @@ def load_sample_contract(filename: str) -> str:
     return ""
 
 
+def _load_json_artifact(rel_path: str) -> dict:
+    """Load a repository JSON artifact if present, returning {} on absence."""
+    artifact_path = Path(__file__).parent / rel_path
+    if artifact_path.exists():
+        with open(artifact_path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return {}
+
+
 def main():
     # Header Section
     st.markdown('<div class="main-header">⚖️ RiskLoop: Contract Risk Extraction</div>', unsafe_allow_html=True)
     st.markdown(
-        '<div class="sub-header">Analyze legal contracts for target risk clauses using frozen, representative Legal-BERT models.</div>',
+        '<div class="sub-header">Analyze legal contracts for target risk clauses using Legal-BERT Condition A single-task models.</div>',
         unsafe_allow_html=True
     )
+
+    loader_check = ModelLoader(base_dir=Path(__file__).parent)
+    missing_ckpts = [t for t in REPRESENTATIVE_RUN_MAPPING if loader_check.resolve_checkpoint_path(t) is None]
+    if missing_ckpts:
+        st.warning(
+            "Trained representative checkpoints (`run_03`, `run_04`, `run_07`) were not found locally. "
+            "Predictions will run with base Legal-BERT + initialized heads rather than fine-tuned weights "
+            "(see `reports/experiments/phase6_provenance.md`)."
+        )
 
     # Sidebar Options
     st.sidebar.header("Input Contract Options")
@@ -280,45 +299,56 @@ def main():
     with st.expander("🛠️ Technical Architecture & Pipeline Details", expanded=False):
         st.markdown("""
         **System Architecture:**
-        - **Model Backbone:** `nlpaueb/legal-bert-base-uncased` (110M parameters)
+        - **Model Backbone:** `nlpaueb/legal-bert-base-uncased` (`109,483,778` parameters per `SingleTaskModel`)
         - **Inference Pipeline:** 512-token sliding window chunking with 256-token stride
         - **Offset Mapping:** Character-level span resolution via Hugging Face `return_offsets_mapping=True`
         - **Target Tasks & Representative Models:**
           - **Cap On Liability:** `run_03` (Seed 44)
           - **Anti-Assignment:** `run_04` (Seed 42)
           - **Termination For Convenience:** `run_07` (Seed 42)
-        - **Logit Decoding:** Standardized $S_{\\text{span}} - S_{\\text{no\_answer}}$ logit difference over valid document text tokens.
+        - **Logit Decoding:** Standardized $S_{\\text{span}} - S_{\\text{no\\_answer}}$ logit difference over valid document text tokens.
         """)
 
-    # Frozen Phase 6 Test Performance Section
-    with st.expander("📊 Frozen Phase 6 Test Set Performance", expanded=False):
-        st.markdown("Official Phase 6 single-pass test evaluation results across 150 held-out test set contracts:")
+    # Verified Phase 5C Validation Results & Phase 6 Provenance Status
+    with st.expander("📊 Verified Phase 5C Validation Results & Phase 6 Provenance", expanded=False):
+        decision_data = _load_json_artifact("reports/experiments/decision_analysis.json")
+        provenance_data = _load_json_artifact("reports/experiments/phase6_provenance.json")
 
-        metrics_data = [
-            {
-                "Task": "Anti-Assignment",
-                "Test F1": "0.808362",
-                "ROC-AUC": "0.994447",
-                "PR-AUC": "0.914671",
-                "Representative Model": "run_04 (Seed 42)"
-            },
-            {
-                "Task": "Cap On Liability",
-                "Test F1": "0.772727",
-                "ROC-AUC": "0.996049",
-                "PR-AUC": "0.914772",
-                "Representative Model": "run_03 (Seed 44)"
-            },
-            {
-                "Task": "Termination For Convenience",
-                "Test F1": "0.748387",
-                "ROC-AUC": "0.993907",
-                "PR-AUC": "0.792695",
-                "Representative Model": "run_07 (Seed 42)"
-            }
-        ]
-        st.table(metrics_data)
-        st.caption("🔒 *These metrics were produced during locked Phase 6 evaluation on frozen test contracts.*")
+        st.markdown("#### Phase 5C Validation Decision Results (`reports/experiments/decision_analysis.json`)")
+        if decision_data and "stage1_descriptive_statistics" in decision_data:
+            st.markdown(
+                "Evaluated strictly on the locked validation split (`76` contracts / `3,193` chunks; "
+                "primary metric: chunk-level `class_1_f1`). Joint multi-task Condition B triggered the "
+                "Stage 2B global regression veto (`joint_architecture_vetoed: true`), so all tasks adopted Condition A."
+            )
+            stats = decision_data["stage1_descriptive_statistics"]
+            reps = decision_data.get("representative_models", {})
+            adoptions = decision_data.get("final_task_adoptions", {})
+
+            val_rows = []
+            for task_name in ["Cap On Liability", "Anti-Assignment", "Termination For Convenience"]:
+                cond_a = stats.get(task_name, {}).get("Condition_A", {})
+                cond_b = stats.get(task_name, {}).get("Condition_B", {})
+                rep = reps.get(task_name, {})
+                val_rows.append({
+                    "Task": task_name,
+                    "Cond A Median Val F1": f"{cond_a.get('median', 0.0):.6f}",
+                    "Cond B Median Val F1": f"{cond_b.get('median', 0.0):.6f}",
+                    "Adopted": adoptions.get(task_name, "—"),
+                    "Representative Model": f"{rep.get('run_name', '—')} (Seed {rep.get('seed', '—')})"
+                })
+            st.table(val_rows)
+        else:
+            st.info("Phase 5C decision artifact (`reports/experiments/decision_analysis.json`) is not available.")
+
+        st.markdown("#### Phase 6 Held-Out Test Evaluation Status (`reports/experiments/phase6_provenance.md`)")
+        ckpt_status = provenance_data.get("original_checkpoint_status", {}).get("status", "UNAVAILABLE")
+        st.warning(
+            f"**Phase 6 Test Metrics Unavailable (`{ckpt_status}`):** No persisted Phase 6 test-evaluation "
+            "results artifact exists in this repository. The locked test split (`data/splits/contract_split_map.json`) "
+            "contains **77 held-out contracts** (`3,178` chunks), and original representative Phase 5B checkpoints "
+            "(`run_03`, `run_04`, `run_07`) were not persisted from ephemeral Kaggle container storage."
+        )
 
     # Disclaimer Footer
     st.markdown(

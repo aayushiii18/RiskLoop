@@ -382,7 +382,7 @@ def save_phase6_provenance_artifact(
         f"* **Execution Strategy:** Reproduced models are generated from scratch using identical locked training code, seeds, data splits, and hyperparameters, and are saved to isolated output directories.\n\n"
         f"---\n\n"
         f"## 3. Historical Phase 5C Validation & Model Selection Results (Preserved)\n\n"
-        f"* **Decision Artifact:** [`reports/experiments/decision_analysis.json`](file:///c:/Users/aayushi/OneDrive/Documents/RiskLoop/reports/experiments/decision_analysis.json)\n"
+        f"* **Decision Artifact:** [`reports/experiments/decision_analysis.json`](decision_analysis.json)\n"
         f"* **Joint Architecture Vetoed:** `True` (Condition B triggered Stage 2B global veto across all 3 tasks)\n"
         f"* **Final Task Adoptions:** All tasks adopted `Condition_A` single-task models.\n\n"
         f"### Historical Representative Models\n"

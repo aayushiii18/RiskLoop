@@ -1,15 +1,15 @@
 # RiskLoop Phase 6 Experiment Provenance & Artifact Record
 
-**Commit HEAD:** `19cfaf21dddc0013296a56366e2bbcdb3cc60b4e`  
-**Protocol Reference:** RiskLoop SRD v1.1 Phase 5C Decision Protocol (FR-29..FR-37, NFR-01..NFR-04)  
-**Test Set Path:** `data/processed/test_chunks.json`  
-**Test Set SHA256:** `44c42d672685d1851efe33e5aecb6f603e1c2e1446b99bc33e985fc64d56d185`  
+**Commit HEAD:** `19cfaf21dddc0013296a56366e2bbcdb3cc60b4e`
+**Protocol Reference:** RiskLoop SRD v1.1 Phase 5C Decision Protocol (FR-29..FR-37, NFR-01..NFR-04)
+**Test Set Path:** `data/processed/test_chunks.json`
+**Test Set SHA256:** `44c42d672685d1851efe33e5aecb6f603e1c2e1446b99bc33e985fc64d56d185`
 
 ---
 
 ## 1. Original Checkpoint Availability Status
 
-> [!IMPORTANT]  
+> [!IMPORTANT]
 > The original representative Phase 5B checkpoint binaries are unavailable. Therefore, a byte-for-byte or weight-for-weight reproduction of the historical Phase 6 test inference is not possible.
 
 * **Availability Status:** `UNAVAILABLE`
@@ -19,7 +19,7 @@
 
 ## 2. Protocol-Faithful Reproduction Status
 
-> [!NOTE]  
+> [!NOTE]
 > The reproduced checkpoints are evaluated separately as a protocol-faithful reproduction experiment and must not be interpreted as the historical Phase 6 test results.
 
 * **Reproduction Status:** `PROTOCOL_FAITHFUL_REPRODUCTION`
@@ -29,7 +29,7 @@
 
 ## 3. Historical Phase 5C Validation & Model Selection Results (Preserved)
 
-* **Decision Artifact:** [`reports/experiments/decision_analysis.json`](file:///c:/Users/aayushi/OneDrive/Documents/RiskLoop/reports/experiments/decision_analysis.json)
+* **Decision Artifact:** [`reports/experiments/decision_analysis.json`](decision_analysis.json)
 * **Joint Architecture Vetoed:** `True` (Condition B triggered Stage 2B global veto across all 3 tasks)
 * **Final Task Adoptions:** All tasks adopted `Condition_A` single-task models.
 
