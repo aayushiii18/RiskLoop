@@ -2,7 +2,7 @@
 
 **RiskLoop** is a controlled machine learning evaluation framework built on the **Contract Understanding Atticus Dataset (CUAD)** to test whether a shared multi-task Legal-BERT representation improves contract clause risk detection over independent single-task models—under strict contract-level splitting, configuration locking, and test-set isolation controls.
 
-> **Research Status:** Exploratory evaluation framework adhering to **RiskLoop SRD v1.1**. Phase 5C validation decision analysis is complete and preserved (`reports/experiments/decision_analysis.json`), showing that the joint multi-task architecture triggered the pre-registered regression veto across all three tasks. Original Phase 5B checkpoints were not persisted from ephemeral container storage (`reports/experiments/phase6_provenance.md`). This framework is **not** a production legal review tool.
+> **Research Status:** Exploratory evaluation framework adhering to **RiskLoop SRD v1.1**. Phase 5C validation decision analysis is complete and preserved (`reports/experiments/decision_analysis.json`), showing that the joint multi-task architecture triggered the pre-registered regression veto across all three tasks. Original Phase 5B checkpoints were not persisted from ephemeral container storage (`reports/experiments/phase6_provenance.md`); protocol-faithful reproduced Condition A checkpoints (`run_03`, `run_04`, `run_07`) are hosted on Hugging Face (`aayushiii18/riskloop-representative-checkpoints` @ `def64f6384ce366b08c6b318dcf149837cb30abb`) and validated in [`docs/deployment_validation.md`](docs/deployment_validation.md). This framework is **not** a production legal review tool.
 
 ---
 
@@ -200,11 +200,17 @@ source venv/bin/activate  # Windows: venv\Scripts\activate
 # Core package + test dependencies (from pyproject.toml)
 pip install -e ".[dev]"
 
-# Full ML / preprocessing / UI dependencies (required for training, CLI inference, and Streamlit app)
-pip install torch transformers streamlit
+# Inference / ML dependencies (torch, transformers, huggingface_hub)
+pip install -e ".[ml]"
+
+# Streamlit demo UI dependency
+pip install -e ".[ui]"
+
+# Everything (ml + ui + dev)
+pip install -e ".[all]"
 ```
 
-> **Note:** `pyproject.toml` lists only lightweight protocol dependencies (`numpy`, `scikit-learn`, `pydantic`, `typing-extensions`). Running the transformer models, preprocessing pipeline, `scripts/predict_contract.py`, or `app.py` requires `torch` and `transformers` (and `streamlit` for the UI).
+> **Note:** Core `dependencies` in `pyproject.toml` are intentionally lightweight (`numpy`, `scikit-learn`, `pydantic`, `typing-extensions`). Optional extras provide `[ml]` (`torch`, `transformers`, `huggingface_hub`), `[ui]` (`streamlit`), `[dev]` (`pytest`, `pytest-cov`), and `[all]`.
 
 ### 2. Raw Dataset Setup (For Preprocessing / Audits Only)
 CUAD v1 (`CUAD_v1.json`) is excluded from Git via `.gitignore` (`data/raw/*`). To run data audits or preprocessing locally:
@@ -227,21 +233,40 @@ python scripts/generate_decision_analysis.py
 python scripts/run_phase6_test_evaluation.py
 ```
 
-### 4. Inference CLI & Streamlit UI
-Inference requires trained Condition A checkpoints (`run_03`, `run_04`, `run_07` under `reports/experiments/` or `reports/reproductions/phase5b_reproduction_v2/`):
+### 4. Inference CLI, Streamlit UI & Hugging Face Checkpoint Loading
+
+`ModelLoader` (`src/riskloop/inference/loader.py`) resolves Condition A representative checkpoints (`run_03`, `run_04`, `run_07`) in the following strict priority order:
+
+1. Explicit local override (`checkpoint_overrides`)
+2. Canonical local path (`reports/experiments/run_XX/best_model.pt`)
+3. Local reproduction fallback (`reports/reproductions/phase5b_reproduction_v2/run_XX/best_model.pt`)
+4. **Automatic lazy Hugging Face Hub fallback** (`aayushiii18/riskloop-representative-checkpoints` pinned to revision `def64f6384ce366b08c6b318dcf149837cb30abb`)
+
+Remote downloads are cached via the standard Hugging Face cache (`~/.cache/huggingface/hub/`), verified against expected byte size (`438,001,498` bytes each) and SHA-256 digests before loading, deserialized safely with `torch.load(..., map_location="cpu", weights_only=True)`, and loaded strictly with `model.load_state_dict(..., strict=True)`. Missing, corrupted, or incompatible checkpoints raise clear errors—there is **no** silent fallback to untrained weights.
+
+| Task | Run / Seed | Remote Filename | Expected SHA-256 |
+| :--- | :--- | :--- | :--- |
+| **Cap On Liability** | `run_03` / `44` | `run_03_best_model.pt` | `8689ef00a0718713f4ae8bdf8b48d3441b5d9a2ccd13ae322185862551c6f674` |
+| **Anti-Assignment** | `run_04` / `42` | `run_04_best_model.pt` | `ea6a75254798342e0cc3925dd8adca1ba9b5bb60c6a631ddf14057748c01947c` |
+| **Termination For Convenience** | `run_07` / `42` | `run_07_best_model.pt` | `a8a28902ef3dbc28e706135e8599f01cfa8c0e9c4c05cc081818e3027deda119` |
 
 ```bash
-# CLI prediction on a sample contract
+# CLI prediction (auto-downloads & verifies checkpoints from Hugging Face on first run)
 python scripts/predict_contract.py --file examples/sample_contract_nda.txt
 
-# Or pass --checkpoint_dir to point to trained checkpoints
+# Or pass --checkpoint_dir to point to local checkpoints
 python scripts/predict_contract.py --file examples/sample_contract_services.txt --checkpoint_dir <dir> --json
 
-# Launch Streamlit demo UI
+# Run offline once checkpoints and Legal-BERT tokenizer/backbone are cached
+HF_HUB_OFFLINE=1 python scripts/predict_contract.py --file examples/sample_contract_nda.txt --json
+
+# Launch Streamlit demo UI (startup check does not trigger remote downloads)
 streamlit run app.py
 ```
 
-*(Note: If checkpoint weights are not present locally, `ModelLoader` falls back to initialized base `SingleTaskModel` weights rather than trained weights, so predictions will not reflect trained performance without valid checkpoint files.)*
+- **Device Selection:** `ModelLoader` automatically selects CUDA if `torch.cuda.is_available()`, otherwise CPU; callers may pass `device="cpu"` or `device="cuda"` explicitly.
+- **Offline Caching:** After the first successful download, subsequent runs reuse the local Hugging Face cache. Set `HF_HUB_OFFLINE=1` to forbid network requests during inference.
+- **Cloud Validation & Benchmarks:** See [`docs/deployment_validation.md`](docs/deployment_validation.md) and [`reports/deployment/riskloop_cloud_validation.json`](reports/deployment/riskloop_cloud_validation.json) for measured CPU latency, peak RSS (`~2.1–2.2 GiB`), and CLI/UI equivalence.
 
 ---
 
@@ -256,9 +281,9 @@ pytest -p no:locust -v
 ```
 
 ### Test Scope & Dataset Dependencies
-The test suite contains **75 tests across 17 modules**:
-- **71 tests** run completely standalone on a fresh clone (covering split determinism, leakage detection, SHA-256 config immutability, drift checks, 12-run matrix integrity, model forward passes, Phase 5C adoption rules, representative model selection, Phase 6 pre-flight isolation gates, and inference CLI/decoding).
-- **4 tests** intentionally require gitignored CUAD dataset artifacts:
+The test suite contains **91 tests across 17 modules**:
+- **87 tests** passed on Kaggle CPU (where gitignored CUAD dataset files are absent), including all **26 inference tests** covering resolution priority, pinned Hugging Face revision, integrity verification, safe `weights_only=True` deserialization, strict loading, CLI error handling, and no-download startup checks.
+- **4 tests** intentionally require gitignored CUAD dataset artifacts and passed locally in **`84.74s`** (not run together as a single 91/91 execution):
   - `tests/test_cuad_audit.py` (3 tests): requires `data/raw/CUAD_v1.json`.
   - `tests/test_preprocessing.py::test_processed_dataset_files_integrity` (1 test): requires `data/processed/{train,val,test}_chunks.json`.
 
@@ -284,7 +309,8 @@ RiskLoop/
 │   ├── experiment_lock_draft.md            # Pre-experiment lock documentation
 │   ├── preprocessing_design.md             # Sliding-window & offset alignment design
 │   ├── preprocessing_config_lock.md        # Locked preprocessing stats & negative sampling analysis
-│   └── phase_5a_architecture_design.md     # Model architecture & logit decoding freeze spec
+│   ├── phase_5a_architecture_design.md     # Model architecture & logit decoding freeze spec
+│   └── deployment_validation.md            # Cloud CPU benchmark, memory, & integrity report
 ├── examples/
 │   ├── sample_contract_nda.txt             # Sample NDA contract for CLI/UI testing
 │   └── sample_contract_services.txt        # Sample services agreement for CLI/UI testing
@@ -292,6 +318,8 @@ RiskLoop/
 │   ├── cuad_sparsity_audit.{json,md}       # Phase 2 CUAD 41-task sparsity audit
 │   ├── phase3_task_selection_evidence.*    # Phase 3 task selection evidence
 │   ├── post_split_sparsity_audit.json      # Locked post-split task gate verification
+│   ├── deployment/
+│   │   └── riskloop_cloud_validation.json  # Preserved Kaggle CPU deployment validation artifact
 │   └── experiments/
 │       ├── decision_analysis.json          # Official 12-run Phase 5C validation decision artifact
 │       └── phase6_provenance.{json,md}     # Phase 6 checkpoint availability & provenance record
@@ -304,7 +332,7 @@ RiskLoop/
 │   ├── evaluation/                         # metrics, adoption rules, model selection, test_evaluator
 │   ├── inference/                          # ModelLoader & RiskLoopPredictor
 │   └── utils/reproducibility.py            # Seed & deterministic cuDNN utilities
-└── tests/                                  # 17 test modules (75 tests)
+└── tests/                                  # 17 test modules (91 tests)
 ```
 
 ---
@@ -326,8 +354,8 @@ RiskLoop/
 
 - **Chunk-level binary primary metric:** `class_1_f1` evaluates chunk-level clause presence rather than exact token/character span F1 or Exact Match (EM). Future evaluation should pair presence F1 with token-level overlap / Jaccard span evaluation across full contracts.
 - **Unweighted multi-task loss:** Condition B summed unweighted Cross-Entropy losses across tasks with uneven positive prevalences (`1.8%`–`4.2%`), which likely contributed to negative transfer and the Stage 2B veto. Exploring loss weighting, gradient balancing (e.g., GradNorm / PCGrad), or task-specific adapter layers is a natural follow-up.
-- **Checkpoint persistence:** Original Phase 5B binaries (`run_03`, `run_04`, `run_07`) from Kaggle ephemeral storage are unavailable. Publishing deterministic reproduced weights (e.g., via Hugging Face Hub or release artifacts) and committing a verified Phase 6 test-evaluation JSON report would complete end-to-end artifact traceability.
-- **Dependency & UI housekeeping:** `pyproject.toml` currently omits `torch`, `transformers`, and `streamlit`, and `app.py` displays hardcoded Phase 6 summary numbers referencing 150 contracts that do not reflect the committed 77-contract test split or an in-repo Phase 6 JSON artifact. Aligning these is recommended in a future code cleanup pass.
+- **Checkpoint persistence & Phase 6 metrics:** Original Phase 5B binaries (`run_03`, `run_04`, `run_07`) from Kaggle ephemeral storage are unavailable. Protocol-faithful reproduced weights are now hosted and SHA-256-verified on Hugging Face Hub (`aayushiii18/riskloop-representative-checkpoints` @ `def64f6384ce366b08c6b318dcf149837cb30abb`), but no persisted Phase 6 final test-evaluation JSON exists in this repository (`reports/experiments/phase6_provenance.md`).
+- **Deployment memory footprint:** All three `SingleTaskModel` instances remain cached in memory after a full contract prediction (`~2.1–2.2 GiB` peak RSS on CPU; see [`docs/deployment_validation.md`](docs/deployment_validation.md)). No concurrent user load testing has been performed.
 
 ---
 

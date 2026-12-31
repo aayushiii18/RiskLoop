@@ -1,0 +1,94 @@
+{
+  "project": "RiskLoop",
+  "validation_date": "2026-12-31",
+  "baseline_commit": "7d110bfdea6cacf0c5b1e9b6c0990d08230defdf",
+  "patch_sha256": "9e78003073c7c7eae9941e9efac2b0210030976d37cd8c245a22a27a97935b2b",
+  "hf_revision": "def64f6384ce366b08c6b318dcf149837cb30abb",
+  "environment": {
+    "platform": "Kaggle CPU",
+    "cpu_cores": 4,
+    "total_ram_gib": 31.35,
+    "available_ram_at_setup_gib": 30.09,
+    "python": "3.13.18",
+    "torch": "2.11.0+cpu",
+    "transformers": "5.20.2",
+    "huggingface_hub": "1.33.0",
+    "streamlit": "1.69.0"
+  },
+  "benchmark": {
+    "contract_length_chars": 621,
+    "contract_chunks": 1,
+    "initial_cli_seconds": 48.48935271000005,
+    "initial_cli_peak_rss_gib": 2.228931427001953,
+    "offline_cli_seconds": 26.85296824299985,
+    "offline_cli_peak_rss_gib": 2.1363372802734375,
+    "offline_cli_identical": true,
+    "predictor_initialization_seconds": 15.22922819400037,
+    "warm_model_latencies_seconds": [
+      2.9561329899997872,
+      2.9547563320002155,
+      2.951195826000003,
+      3.0033915450003406,
+      2.955825673000163
+    ],
+    "warm_model_mean_seconds": 2.9642604732001017,
+    "warm_model_median_seconds": 2.955825673000163,
+    "initial_streamlit_seconds": 14.464616297000248,
+    "ui_cli_equivalence": true,
+    "repeated_streamlit_seconds": 3.1564912250000816
+  },
+  "regression": {
+    "total": 91,
+    "passed": 87,
+    "failed": 4,
+    "inference_tests_passed": 26,
+    "failure_reason": "Required dataset files absent"
+  },
+  "predictions": {
+    "contract_length_chars": 621,
+    "num_chunks": 1,
+    "model_version": "RiskLoop Phase 5B Representative Protocol-Faithful Models",
+    "tasks": {
+      "Cap On Liability": {
+        "task": "Cap On Liability",
+        "detected": true,
+        "model_score": 9.578703,
+        "best_chunk_index": 0,
+        "character_start": 149,
+        "character_end": 298,
+        "predicted_text": "The aggregate liability of either party under this\nAgreement shall not exceed the total fees paid by\nthe customer during the preceding twelve months.",
+        "model": "run_03",
+        "seed": 44
+      },
+      "Anti-Assignment": {
+        "task": "Anti-Assignment",
+        "detected": true,
+        "model_score": 7.279891,
+        "best_chunk_index": 0,
+        "character_start": 311,
+        "character_end": 416,
+        "predicted_text": "Neither party may assign or transfer this Agreement\nwithout the prior written consent of the other party.",
+        "model": "run_04",
+        "seed": 42
+      },
+      "Termination For Convenience": {
+        "task": "Termination For Convenience",
+        "detected": true,
+        "model_score": 8.224779,
+        "best_chunk_index": 0,
+        "character_start": 446,
+        "character_end": 548,
+        "predicted_text": "Either party may terminate this Agreement without cause\nby providing thirty days prior written notice.",
+        "model": "run_07",
+        "seed": 42
+      }
+    }
+  },
+  "limitations": [
+    "Single synthetic contract benchmark",
+    "Not a model accuracy evaluation",
+    "No concurrent user load testing",
+    "No Phase 6 evaluation rerun",
+    "Full regression pending dataset availability"
+  ]
+}
