@@ -180,9 +180,10 @@ Evaluated strictly on the **3,193 validation chunks** (with test set isolation v
 
 **Outcome:** `joint_architecture_vetoed: true`. Under the locked training setup (unweighted summed multi-task loss), shared representation learning underperformed separate single-task baselines on every task, triggering Stage 2B veto across all three tasks. All tasks adopted **Condition A**.
 
-### Phase 6 Test Evaluation Provenance (`reports/experiments/phase6_provenance.md`)
+### Phase 6 Test Evaluation Provenance (`reports/experiments/phase6_provenance.md` | [`docs/phase6_recovery_audit.md`](docs/phase6_recovery_audit.md))
 - **Original Checkpoint Availability:** `UNAVAILABLE` — the original Phase 5B representative binaries (`run_03`, `run_04`, `run_07`) were written to ephemeral container storage (`/kaggle/working/RiskLoop/reports/experiments/run_XX/`) and not persisted to Git or an external artifact store.
-- **Reproduction Policy:** `PROTOCOL_FAITHFUL_REPRODUCTION` — `scripts/run_phase6_test_evaluation.py` and `TestSetEvaluator` enforce 6 pre-flight validation gates, `threshold=0.0`, and single-pass execution (`FR-38`..`FR-40`) for reproduced checkpoints. Because no persisted Phase 6 test-metric JSON artifact is stored in `reports/experiments/`, only the Phase 5C validation figures above are reported as verified repository artifacts.
+- **Available Reproduced Checkpoints:** Verified **protocol-faithful reproduced** Condition A checkpoints (`run_03`, `run_04`, `run_07`) are hosted on Hugging Face Hub (`aayushiii18/riskloop-representative-checkpoints` @ `def64f6384ce366b08c6b318dcf149837cb30abb`) with verified SHA-256 digests (see Section 10 and [`docs/phase6_recovery_audit.md`](docs/phase6_recovery_audit.md)).
+- **Final Test Evaluation Artifact Status:** **Missing** — no persisted `phase6_test_evaluation.json` or test-set evaluation log was recovered across local directories, the three Kaggle datasets, or conversation records. Only historical Phase 5C validation figures are published as verified evaluation metrics in this repository and in `app.py`; unverified test metrics are intentionally omitted.
 
 ---
 
@@ -310,7 +311,8 @@ RiskLoop/
 │   ├── preprocessing_design.md             # Sliding-window & offset alignment design
 │   ├── preprocessing_config_lock.md        # Locked preprocessing stats & negative sampling analysis
 │   ├── phase_5a_architecture_design.md     # Model architecture & logit decoding freeze spec
-│   └── deployment_validation.md            # Cloud CPU benchmark, memory, & integrity report
+│   ├── deployment_validation.md            # Cloud CPU benchmark, memory, & integrity report
+│   └── phase6_recovery_audit.md            # Phase 6 provenance & recovery audit closure
 ├── examples/
 │   ├── sample_contract_nda.txt             # Sample NDA contract for CLI/UI testing
 │   └── sample_contract_services.txt        # Sample services agreement for CLI/UI testing
