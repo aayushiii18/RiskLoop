@@ -13,7 +13,12 @@ import streamlit as st
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 
 from riskloop.inference.predictor import RiskLoopPredictor
-from riskloop.inference.loader import ModelLoader, REPRESENTATIVE_RUN_MAPPING
+from riskloop.inference.loader import (
+    HF_REPO_ID,
+    HF_REVISION,
+    ModelLoader,
+    REPRESENTATIVE_RUN_MAPPING,
+)
 
 # Page Configuration
 st.set_page_config(
@@ -139,12 +144,15 @@ def main():
     )
 
     loader_check = ModelLoader(base_dir=Path(__file__).parent)
-    missing_ckpts = [t for t in REPRESENTATIVE_RUN_MAPPING if loader_check.resolve_checkpoint_path(t) is None]
+    missing_ckpts = [
+        t for t in REPRESENTATIVE_RUN_MAPPING
+        if loader_check.resolve_checkpoint_path(t, allow_remote=False) is None
+    ]
     if missing_ckpts:
-        st.warning(
-            "Trained representative checkpoints (`run_03`, `run_04`, `run_07`) were not found locally. "
-            "Predictions will run with base Legal-BERT + initialized heads rather than fine-tuned weights "
-            "(see `reports/experiments/phase6_provenance.md`)."
+        st.info(
+            "One or more representative checkpoints are not present locally "
+            f"({', '.join(missing_ckpts)}). When you run analysis, they will be lazily downloaded "
+            f"from Hugging Face (`{HF_REPO_ID}` @ `{HF_REVISION[:7]}`) and SHA-256 verified before loading."
         )
 
     # Sidebar Options
@@ -203,6 +211,9 @@ def main():
                 st.session_state["prediction"] = predictor.predict(contract_text)
                 st.session_state["analyzed_source"] = source_name
                 st.session_state["analyzed_text"] = contract_text
+        except (FileNotFoundError, RuntimeError, ValueError) as e:
+            st.error(f"Model loading or inference failed: {str(e)}")
+            return
         except Exception as e:
             st.error(f"Inference Exception: {str(e)}")
             st.exception(e)

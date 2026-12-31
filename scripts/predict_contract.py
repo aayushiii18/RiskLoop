@@ -39,8 +39,12 @@ def main():
     else:
         contract_text = args.text
 
-    predictor = RiskLoopPredictor(base_dir=args.checkpoint_dir)
-    result = predictor.predict(contract_text)
+    try:
+        predictor = RiskLoopPredictor(base_dir=args.checkpoint_dir)
+        result = predictor.predict(contract_text)
+    except (FileNotFoundError, RuntimeError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        sys.exit(1)
 
     if args.output:
         out_p = Path(args.output)

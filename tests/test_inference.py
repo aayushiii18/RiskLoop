@@ -5,14 +5,22 @@ SRD Traceability: FR-14..FR-16, FR-21, FR-22, FR-26, FR-37, NFR-06..NFR-08
 
 import os
 import json
+import hashlib
 import pytest
 import torch
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import patch, MagicMock
 
-from riskloop.inference.loader import ModelLoader, REPRESENTATIVE_RUN_MAPPING
+from riskloop.inference.loader import (
+    HF_REPO_ID,
+    HF_REVISION,
+    ModelLoader,
+    REPRESENTATIVE_RUN_MAPPING,
+)
 from riskloop.inference.predictor import RiskLoopPredictor, decode_inference_chunk_logits
+from riskloop.models.single_task import SingleTaskModel
 
 
 def test_model_loader_task_validation():
@@ -134,7 +142,10 @@ def test_predictor_end_to_end_schema_and_offset_slicing():
         "In no event shall total liability exceed $50,000 USD."
     )
 
-    result = predictor.predict(sample_text)
+    dummy_model = SingleTaskModel(model_name=predictor.model_name, dropout_prob=0.1, pretrained=False)
+    dummy_model.eval()
+    with patch.object(predictor.loader, "load_model_for_task", return_value=dummy_model):
+        result = predictor.predict(sample_text)
 
     assert "contract_length_chars" in result
     assert result["contract_length_chars"] == len(sample_text)
@@ -177,21 +188,49 @@ def test_predict_contract_cli_help():
     assert "RiskLoop Contract Risk Analysis CLI" in res.stdout
 
 
-def test_predict_contract_cli_execution():
+def test_predict_contract_cli_execution(monkeypatch, capsys):
     """Verify predict_contract.py execution with sample file and --json flag."""
+    import importlib.util
+
     script_path = Path(__file__).parent.parent / "scripts" / "predict_contract.py"
     sample_path = Path(__file__).parent.parent / "examples" / "sample_contract_nda.txt"
 
-    cmd = [sys.executable, str(script_path), "--file", str(sample_path), "--json"]
-    res = subprocess.run(cmd, capture_output=True, text=True)
-    assert res.returncode == 0
+    spec = importlib.util.spec_from_file_location("predict_contract", script_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
 
-    data = json.loads(res.stdout)
+    fake_result = {
+        "contract_length_chars": 100,
+        "num_chunks": 1,
+        "model_version": "test",
+        "tasks": {
+            t: {
+                "task": t,
+                "detected": False,
+                "model_score": -1.0,
+                "best_chunk_index": 0,
+                "character_start": None,
+                "character_end": None,
+                "predicted_text": None,
+                "model": info["run_name"],
+                "seed": info["seed"],
+            }
+            for t, info in REPRESENTATIVE_RUN_MAPPING.items()
+        },
+    }
+
+    mock_predictor = MagicMock()
+    mock_predictor.predict.return_value = fake_result
+    monkeypatch.setattr(mod, "RiskLoopPredictor", lambda base_dir=None: mock_predictor)
+    monkeypatch.setattr(sys, "argv", [str(script_path), "--file", str(sample_path), "--json"])
+
+    mod.main()
+    out = capsys.readouterr().out
+    data = json.loads(out)
     assert "contract_length_chars" in data
     assert "tasks" in data
     assert "Cap On Liability" in data["tasks"]
 
-    # Verify JSON task results follow strict schema rules
     for task_name, task_res in data["tasks"].items():
         if task_res["detected"]:
             assert task_res["predicted_text"] is not None
@@ -199,3 +238,229 @@ def test_predict_contract_cli_execution():
             assert task_res["character_end"] is not None
         else:
             assert task_res["predicted_text"] is None
+
+
+def test_predict_contract_cli_error_handling(monkeypatch, capsys):
+    """Verify CLI prints clear error and exits non-zero when checkpoint resolution fails."""
+    import importlib.util
+
+    script_path = Path(__file__).parent.parent / "scripts" / "predict_contract.py"
+    spec = importlib.util.spec_from_file_location("predict_contract_err", script_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    mock_predictor = MagicMock()
+    mock_predictor.predict.side_effect = RuntimeError("Failed to download checkpoint from HF")
+    monkeypatch.setattr(mod, "RiskLoopPredictor", lambda base_dir=None: mock_predictor)
+    monkeypatch.setattr(sys, "argv", [str(script_path), "--text", "Sample contract text.", "--json"])
+
+    with pytest.raises(SystemExit) as exc_info:
+        mod.main()
+
+    assert exc_info.value.code == 1
+    err = capsys.readouterr().err
+    assert "Failed to download checkpoint from HF" in err
+
+
+# --- Phase D.4: Lazy Hugging Face Checkpoint Resolution Tests ---
+
+
+def _write_fake_file(path: Path, content: bytes = b"fake-weights") -> tuple:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    return len(content), hashlib.sha256(content).hexdigest()
+
+
+def test_resolution_priority_override_over_all(tmp_path):
+    """Explicit local override takes priority over canonical, reproduction, and remote."""
+    info = REPRESENTATIVE_RUN_MAPPING["Cap On Liability"]
+    override_p = tmp_path / "override.pt"
+    canonical_p = tmp_path / info["default_rel_path"]
+    repro_p = tmp_path / info["alt_rel_path"]
+    _write_fake_file(override_p)
+    _write_fake_file(canonical_p)
+    _write_fake_file(repro_p)
+
+    loader = ModelLoader(
+        base_dir=tmp_path,
+        checkpoint_overrides={"Cap On Liability": override_p},
+    )
+    with patch("huggingface_hub.hf_hub_download") as mock_dl:
+        resolved = loader.resolve_checkpoint_path("Cap On Liability", allow_remote=True)
+        assert resolved == override_p.resolve()
+        mock_dl.assert_not_called()
+
+
+def test_resolution_priority_canonical_over_repro_and_remote(tmp_path):
+    """Canonical local checkpoint takes priority over reproduction fallback and remote."""
+    info = REPRESENTATIVE_RUN_MAPPING["Anti-Assignment"]
+    canonical_p = tmp_path / info["default_rel_path"]
+    repro_p = tmp_path / info["alt_rel_path"]
+    _write_fake_file(canonical_p)
+    _write_fake_file(repro_p)
+
+    loader = ModelLoader(base_dir=tmp_path)
+    with patch("huggingface_hub.hf_hub_download") as mock_dl:
+        resolved = loader.resolve_checkpoint_path("Anti-Assignment", allow_remote=True)
+        assert resolved == canonical_p.resolve()
+        mock_dl.assert_not_called()
+
+
+def test_resolution_priority_repro_over_remote(tmp_path):
+    """Local reproduction fallback takes priority over Hugging Face remote download."""
+    info = REPRESENTATIVE_RUN_MAPPING["Termination For Convenience"]
+    repro_p = tmp_path / info["alt_rel_path"]
+    _write_fake_file(repro_p)
+
+    loader = ModelLoader(base_dir=tmp_path)
+    with patch("huggingface_hub.hf_hub_download") as mock_dl:
+        resolved = loader.resolve_checkpoint_path("Termination For Convenience", allow_remote=True)
+        assert resolved == repro_p.resolve()
+        mock_dl.assert_not_called()
+
+
+def test_centralized_constants_and_remote_mapping():
+    """Verify centralized HF repo/revision constants and task-to-remote filename mapping."""
+    assert HF_REPO_ID == "aayushiii18/riskloop-representative-checkpoints"
+    assert HF_REVISION == "def64f6384ce366b08c6b318dcf149837cb30abb"
+    assert REPRESENTATIVE_RUN_MAPPING["Cap On Liability"]["remote_filename"] == "run_03_best_model.pt"
+    assert REPRESENTATIVE_RUN_MAPPING["Anti-Assignment"]["remote_filename"] == "run_04_best_model.pt"
+    assert REPRESENTATIVE_RUN_MAPPING["Termination For Convenience"]["remote_filename"] == "run_07_best_model.pt"
+
+
+@pytest.mark.parametrize("task_name", list(REPRESENTATIVE_RUN_MAPPING.keys()))
+def test_remote_download_uses_pinned_revision_and_verifies_integrity(tmp_path, monkeypatch, task_name):
+    """Each task downloads its exact remote filename with pinned HF_REPO_ID and HF_REVISION."""
+    fake_ckpt = tmp_path / REPRESENTATIVE_RUN_MAPPING[task_name]["remote_filename"]
+    fake_size, fake_sha = _write_fake_file(fake_ckpt, b"verified-content-" + task_name.encode())
+
+    patched_mapping = {
+        k: {**v, "expected_size_bytes": fake_size, "expected_sha256": fake_sha}
+        if k == task_name else v
+        for k, v in REPRESENTATIVE_RUN_MAPPING.items()
+    }
+    monkeypatch.setattr("riskloop.inference.loader.REPRESENTATIVE_RUN_MAPPING", patched_mapping)
+
+    loader = ModelLoader(base_dir=tmp_path)
+    with patch("huggingface_hub.hf_hub_download", return_value=str(fake_ckpt)) as mock_dl:
+        resolved = loader.resolve_checkpoint_path(task_name, allow_remote=True)
+        assert resolved == fake_ckpt.resolve()
+        mock_dl.assert_called_once_with(
+            repo_id=HF_REPO_ID,
+            filename=REPRESENTATIVE_RUN_MAPPING[task_name]["remote_filename"],
+            revision=HF_REVISION,
+        )
+
+
+def test_lazy_download_and_cache_behavior(tmp_path):
+    """Only the requested task downloads; repeat get_task_model reuses cached model instance."""
+    predictor = RiskLoopPredictor(base_dir=tmp_path, pretrained=False)
+    dummy_model = SingleTaskModel(model_name=predictor.model_name, dropout_prob=0.1, pretrained=False)
+    dummy_model.eval()
+
+    with patch.object(predictor.loader, "load_model_for_task", return_value=dummy_model) as mock_load:
+        m1 = predictor.get_task_model("Cap On Liability")
+        m2 = predictor.get_task_model("Cap On Liability")
+        assert m1 is m2
+        mock_load.assert_called_once_with("Cap On Liability", pretrained=False)
+        assert list(predictor.loaded_models.keys()) == ["Cap On Liability"]
+
+
+def test_integrity_mismatch_size(tmp_path):
+    """Downloaded checkpoint with wrong byte size raises RuntimeError."""
+    fake_ckpt = tmp_path / "run_03_best_model.pt"
+    _write_fake_file(fake_ckpt, b"too-short")
+
+    loader = ModelLoader(base_dir=tmp_path)
+    with patch("huggingface_hub.hf_hub_download", return_value=str(fake_ckpt)):
+        with pytest.raises(RuntimeError, match="expected size"):
+            loader.resolve_checkpoint_path("Cap On Liability", allow_remote=True)
+
+
+def test_integrity_mismatch_sha256(tmp_path, monkeypatch):
+    """Downloaded checkpoint with matching size but wrong SHA-256 raises RuntimeError."""
+    fake_ckpt = tmp_path / "run_04_best_model.pt"
+    fake_size, _ = _write_fake_file(fake_ckpt, b"corrupted-bytes")
+
+    patched_mapping = {
+        k: {**v, "expected_size_bytes": fake_size, "expected_sha256": "0" * 64}
+        if k == "Anti-Assignment" else v
+        for k, v in REPRESENTATIVE_RUN_MAPPING.items()
+    }
+    monkeypatch.setattr("riskloop.inference.loader.REPRESENTATIVE_RUN_MAPPING", patched_mapping)
+
+    loader = ModelLoader(base_dir=tmp_path)
+    with patch("huggingface_hub.hf_hub_download", return_value=str(fake_ckpt)):
+        with pytest.raises(RuntimeError, match="expected SHA-256"):
+            loader.resolve_checkpoint_path("Anti-Assignment", allow_remote=True)
+
+
+def test_remote_download_failure_raises_actionable_error(tmp_path):
+    """Remote download failure raises clear RuntimeError mentioning repo, revision, and fallback."""
+    loader = ModelLoader(base_dir=tmp_path)
+    with patch("huggingface_hub.hf_hub_download", side_effect=ConnectionError("network offline")):
+        with pytest.raises(RuntimeError) as exc_info:
+            loader.load_model_for_task("Termination For Convenience", pretrained=False)
+
+    msg = str(exc_info.value)
+    assert HF_REPO_ID in msg
+    assert HF_REVISION in msg
+    assert "run_07_best_model.pt" in msg
+    assert "--checkpoint_dir" in msg
+
+
+def test_no_silent_untrained_fallback_missing_explicit_checkpoint(tmp_path):
+    """Explicit nonexistent checkpoint_path raises FileNotFoundError instead of loading untrained model."""
+    missing = tmp_path / "does_not_exist.pt"
+    loader = ModelLoader(base_dir=tmp_path)
+    with pytest.raises(FileNotFoundError, match="not found"):
+        loader.load_model_for_task("Cap On Liability", checkpoint_path=missing, pretrained=False)
+
+
+def test_no_download_during_startup_check(tmp_path):
+    """Startup check pattern (allow_remote=False) must never invoke hf_hub_download."""
+    loader_check = ModelLoader(base_dir=tmp_path)
+    with patch("huggingface_hub.hf_hub_download") as mock_dl:
+        missing_ckpts = [
+            t for t in REPRESENTATIVE_RUN_MAPPING
+            if loader_check.resolve_checkpoint_path(t, allow_remote=False) is None
+        ]
+        assert len(missing_ckpts) == 3
+        mock_dl.assert_not_called()
+
+
+def test_safe_deserialization_strict_load_and_device_placement(tmp_path):
+    """Verify torch.load uses weights_only=True, map_location='cpu', strict=True, and places model on device."""
+    fake_ckpt = tmp_path / "safe_model.pt"
+    _write_fake_file(fake_ckpt, b"placeholder")
+
+    loader = ModelLoader(base_dir=tmp_path, device="cpu")
+    dummy_model = SingleTaskModel(model_name=loader.model_name, dropout_prob=0.1, pretrained=False)
+    valid_state = dummy_model.state_dict()
+
+    orig_lsd = SingleTaskModel.load_state_dict
+    recorded_strict = []
+
+    def spy_lsd(self, state_dict, strict=True, assign=False):
+        recorded_strict.append(strict)
+        return orig_lsd(self, state_dict, strict=strict, assign=assign)
+
+    with patch("riskloop.inference.loader.torch.load", return_value=valid_state) as mock_load, \
+         patch.object(SingleTaskModel, "load_state_dict", spy_lsd):
+        loaded = loader.load_model_for_task("Cap On Liability", checkpoint_path=fake_ckpt, pretrained=False)
+
+    mock_load.assert_called_once_with(fake_ckpt.resolve(), map_location="cpu", weights_only=True)
+    assert recorded_strict == [True]
+    assert not loaded.training
+    assert next(loaded.parameters()).device == torch.device("cpu")
+
+
+def test_strict_load_rejects_mismatched_state_dict(tmp_path):
+    """Verify load_model_for_task fails clearly when checkpoint keys do not match SingleTaskModel."""
+    fake_ckpt = tmp_path / "bad_state.pt"
+    _write_fake_file(fake_ckpt, b"placeholder")
+
+    loader = ModelLoader(base_dir=tmp_path, device="cpu")
+    with patch("riskloop.inference.loader.torch.load", return_value={"unexpected.key": torch.zeros(1)}):
+        with pytest.raises(RuntimeError, match="Failed to load checkpoint weights"):
+            loader.load_model_for_task("Cap On Liability", checkpoint_path=fake_ckpt, pretrained=False)
