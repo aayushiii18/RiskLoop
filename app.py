@@ -7,6 +7,7 @@ import sys
 import json
 import html
 from pathlib import Path
+from typing import Any, Mapping, MutableMapping, Optional
 import streamlit as st
 
 # Add src/ to sys.path
@@ -19,6 +20,11 @@ from riskloop.inference.loader import (
     ModelLoader,
     REPRESENTATIVE_RUN_MAPPING,
 )
+
+# Application input limits (safety limits, not measured model capacity)
+MAX_UPLOAD_BYTES = 1 * 1024 * 1024  # 1 MB
+MAX_CONTRACT_CHARS = 50_000         # 50,000 characters
+_PREDICTION_STATE_KEYS = ("prediction", "analyzed_source", "analyzed_text")
 
 # Page Configuration
 st.set_page_config(
@@ -111,10 +117,102 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 
-@st.cache_resource(show_spinner="Loading RiskLoop models...")
+@st.cache_resource(
+    show_spinner=(
+        "Initializing RiskLoop models (first run downloads & SHA-256 verifies "
+        "checkpoints from Hugging Face)..."
+    )
+)
 def get_predictor() -> RiskLoopPredictor:
     """Instantiate and cache RiskLoopPredictor resource."""
     return RiskLoopPredictor(pretrained=True)
+
+
+def decode_uploaded_bytes(raw_bytes: bytes, max_bytes: int = MAX_UPLOAD_BYTES) -> str:
+    """Decode uploaded UTF-8 or UTF-8 BOM text bytes within the application upload limit."""
+    if len(raw_bytes) > max_bytes:
+        limit_mb = max_bytes / (1024 * 1024)
+        raise ValueError(
+            f"Uploaded file is too large ({len(raw_bytes):,} bytes). "
+            f"Application limit is {limit_mb:.0f} MB ({max_bytes:,} bytes); "
+            "please upload a shorter .txt contract."
+        )
+    try:
+        return raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ValueError(
+            "Unable to decode uploaded file as UTF-8 text (UTF-8 and UTF-8 BOM are supported). "
+            "Please save the contract as a UTF-8 .txt file and try again."
+        ) from exc
+
+
+def validate_contract_text(contract_text: str, max_chars: int = MAX_CONTRACT_CHARS) -> Optional[str]:
+    """Validate contract text before inference; return actionable error string or None."""
+    if not contract_text or not contract_text.strip():
+        return "Please select or enter non-empty contract text before running analysis."
+    if len(contract_text) > max_chars:
+        return (
+            f"Contract text exceeds the application limit of {max_chars:,} characters "
+            f"(got {len(contract_text):,} characters). This is an application safety limit, "
+            "not a measured model capacity. Please shorten the input and try again."
+        )
+    return None
+
+
+def clear_prediction_state(session_state: MutableMapping[str, Any]) -> None:
+    """Clear stored prediction results and analyzed input metadata (preserves cached predictor)."""
+    for key in _PREDICTION_STATE_KEYS:
+        session_state.pop(key, None)
+
+
+def should_clear_stale_prediction(
+    session_state: Mapping[str, Any],
+    current_source: str,
+    current_text: str,
+) -> bool:
+    """Return True if stored prediction no longer matches the active input source or text."""
+    if "prediction" not in session_state:
+        return False
+    return (
+        session_state.get("analyzed_source") != current_source
+        or session_state.get("analyzed_text") != current_text
+    )
+
+
+def format_evidence_context_html(
+    orig_text: str,
+    char_start: int,
+    char_end: int,
+    context_chars: int = 200,
+    expected_text: Optional[str] = None,
+) -> Optional[str]:
+    """Build HTML-escaped surrounding context snippet with highlighted evidence span.
+
+    Returns None if offsets are out of bounds, invalid, or do not match expected_text.
+    """
+    if (
+        not isinstance(orig_text, str)
+        or not isinstance(char_start, int)
+        or not isinstance(char_end, int)
+        or char_start < 0
+        or char_end <= char_start
+        or char_end > len(orig_text)
+    ):
+        return None
+    if expected_text is not None and orig_text[char_start:char_end] != expected_text:
+        return None
+    ctx_start = max(0, char_start - context_chars)
+    ctx_end = min(len(orig_text), char_end + context_chars)
+    before_text = html.escape(orig_text[ctx_start:char_start])
+    evidence_text = html.escape(orig_text[char_start:char_end])
+    after_text = html.escape(orig_text[char_end:ctx_end])
+    return (
+        f'<div class="context-box">'
+        f'{before_text}'
+        f'<span class="highlight-span">{evidence_text}</span>'
+        f'{after_text}'
+        f'</div>'
+    )
 
 
 def load_sample_contract(filename: str) -> str:
@@ -165,6 +263,7 @@ def main():
 
     contract_text = ""
     source_name = "Custom Input"
+    input_error: Optional[str] = None
 
     if input_method == "Sample Contract":
         sample_choice = st.sidebar.selectbox(
@@ -181,18 +280,32 @@ def main():
     elif input_method == "Upload .txt File":
         uploaded_file = st.sidebar.file_uploader("Upload Contract Text File", type=["txt"])
         if uploaded_file is not None:
-            contract_text = uploaded_file.read().decode("utf-8")
-            source_name = uploaded_file.name
+            try:
+                contract_text = decode_uploaded_bytes(uploaded_file.read(), max_bytes=MAX_UPLOAD_BYTES)
+                source_name = uploaded_file.name
+            except ValueError as exc:
+                input_error = str(exc)
+                source_name = uploaded_file.name
+                st.error(input_error)
 
     elif input_method == "Paste Text":
         contract_text = st.sidebar.text_area("Paste Contract Text Here", height=250)
         source_name = "Pasted Contract Text"
 
+    # Clear stale predictions whenever active input source/text changes or upload fails
+    if input_error or should_clear_stale_prediction(st.session_state, source_name, contract_text):
+        clear_prediction_state(st.session_state)
+
     # Contract Text Preview Section
     with st.expander("📄 View Input Contract Text", expanded=(input_method != "Sample Contract")):
         if contract_text.strip():
             st.text_area("Contract Content", contract_text, height=200, disabled=True)
-            st.caption(f"Length: {len(contract_text):,} characters")
+            st.caption(
+                f"Length: {len(contract_text):,} / {MAX_CONTRACT_CHARS:,} characters "
+                "(application limit; max .txt upload 1 MB)"
+            )
+            if len(contract_text) > MAX_CONTRACT_CHARS:
+                st.error(validate_contract_text(contract_text, max_chars=MAX_CONTRACT_CHARS))
         else:
             st.info("No contract text loaded yet. Please select a sample contract, upload a .txt file, or paste contract text.")
 
@@ -201,20 +314,27 @@ def main():
 
     # Maintain prediction in session state
     if analyze_clicked:
-        if not contract_text or not contract_text.strip():
-            st.error("Please select or enter contract text before running analysis.")
+        clear_prediction_state(st.session_state)
+        validation_error = input_error or validate_contract_text(contract_text, max_chars=MAX_CONTRACT_CHARS)
+        if validation_error:
+            st.error(validation_error)
             return
 
         try:
-            with st.spinner("Executing 512-token sliding window inference..."):
+            with st.spinner(
+                "Executing 512-token sliding window inference "
+                "(first run lazily downloads & SHA-256 verifies Hugging Face checkpoints)..."
+            ):
                 predictor = get_predictor()
                 st.session_state["prediction"] = predictor.predict(contract_text)
                 st.session_state["analyzed_source"] = source_name
                 st.session_state["analyzed_text"] = contract_text
         except (FileNotFoundError, RuntimeError, ValueError) as e:
+            clear_prediction_state(st.session_state)
             st.error(f"Model loading or inference failed: {str(e)}")
             return
         except Exception as e:
+            clear_prediction_state(st.session_state)
             st.error(f"Inference Exception: {str(e)}")
             st.exception(e)
             return
@@ -281,28 +401,25 @@ def main():
                         evidence = task_data["predicted_text"]
 
                         if c_s is not None and c_e is not None and evidence:
-                            # Extract surrounding context (up to 200 chars before and after)
-                            ctx_start = max(0, c_s - 200)
-                            ctx_end = min(len(orig_text), c_e + 200)
-
-                            before_text = html.escape(orig_text[ctx_start:c_s])
-                            evidence_text = html.escape(evidence)
-                            after_text = html.escape(orig_text[c_e:ctx_end])
-
-                            formatted_html = (
-                                f'<div class="context-box">'
-                                f'{before_text}'
-                                f'<span class="highlight-span">{evidence_text}</span>'
-                                f'{after_text}'
-                                f'</div>'
+                            formatted_html = format_evidence_context_html(
+                                orig_text,
+                                c_s,
+                                c_e,
+                                context_chars=200,
+                                expected_text=evidence,
                             )
+                            if formatted_html is None:
+                                st.warning(
+                                    "Evidence text and character offsets are inconsistent; "
+                                    "highlighted context was not rendered."
+                                )
+                            else:
+                                st.markdown("**Extracted Evidence Text:**")
+                                st.write(f"> *\"{evidence}\"*")
+                                st.caption(f"Character offsets: `[{c_s} .. {c_e}]` | Length: {c_e - c_s} chars")
 
-                            st.markdown("**Extracted Evidence Text:**")
-                            st.write(f"> *\"{evidence}\"*")
-                            st.caption(f"Character offsets: `[{c_s} .. {c_e}]` | Length: {c_e - c_s} chars")
-
-                            st.markdown("**Surrounding Document Context:**")
-                            st.markdown(formatted_html, unsafe_allow_html=True)
+                                st.markdown("**Surrounding Document Context:**")
+                                st.markdown(formatted_html, unsafe_allow_html=True)
                         else:
                             st.warning("Evidence text marked detected, but offset boundaries were unavailable.")
 
@@ -358,7 +475,9 @@ def main():
             f"**Phase 6 Test Metrics Unavailable (`{ckpt_status}`):** No persisted Phase 6 test-evaluation "
             "results artifact exists in this repository. The locked test split (`data/splits/contract_split_map.json`) "
             "contains **77 held-out contracts** (`3,178` chunks), and original representative Phase 5B checkpoints "
-            "(`run_03`, `run_04`, `run_07`) were not persisted from ephemeral Kaggle container storage."
+            "(`run_03`, `run_04`, `run_07`) were not persisted from ephemeral Kaggle container storage. "
+            f"Verified protocol-faithful reproduced checkpoints are hosted on Hugging Face (`{HF_REPO_ID}` @ `{HF_REVISION[:7]}`) "
+            "for inference; see `docs/phase6_recovery_audit.md`."
         )
 
     # Disclaimer Footer
