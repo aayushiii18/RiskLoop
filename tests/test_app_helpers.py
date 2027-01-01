@@ -132,6 +132,181 @@ def test_format_evidence_context_html_validates_expected_text():
     assert app.format_evidence_context_html(text, start, end, expected_text="Different clause text.") is None
 
 
+def test_format_evidence_context_html_preserves_line_breaks_and_numbered_clauses():
+    text = (
+        "4. LIMITATION OF LIABILITY\n"
+        "Total liability shall not exceed $50,000.\n\n"
+        "5. TERMINATION FOR CONVENIENCE\n"
+        "<img src=x onerror=alert(1)> Notice period is 30 days."
+    )
+    start = text.index("Total liability")
+    end = text.index("$50,000.") + len("$50,000.")
+    rendered = app.format_evidence_context_html(text, start, end, context_chars=300, expected_text=text[start:end])
+
+    assert rendered is not None
+    # HTML escaped BEFORE adding <br>
+    assert "<img" not in rendered
+    assert "&lt;img src=x onerror=alert(1)&gt;" in rendered
+    # Line breaks converted to <br> so Markdown does not reinterpret "5." as <ol>
+    assert "\n" not in rendered
+    assert "<br><br>5. TERMINATION FOR CONVENIENCE<br>" in rendered
+    assert "&hellip;" not in rendered
+
+
+def test_format_evidence_context_html_adds_ellipsis_on_truncation():
+    text = ("A" * 50) + " TARGET CLAUSE " + ("B" * 50)
+    start = text.index("TARGET CLAUSE")
+    end = start + len("TARGET CLAUSE")
+    rendered = app.format_evidence_context_html(text, start, end, context_chars=10, expected_text="TARGET CLAUSE")
+
+    assert rendered is not None
+    assert rendered.startswith('<div class="context-box">&hellip; ')
+    assert rendered.endswith(' &hellip;</div>')
+    assert '<span class="highlight-span">TARGET CLAUSE</span>' in rendered
+
+
+def test_inject_custom_css_called_inside_main():
+    import inspect
+
+    source = inspect.getsource(app.main)
+    assert "_inject_custom_css()" in source
+    assert "<style>" in app._CUSTOM_CSS
+    assert "textarea:disabled" in app._CUSTOM_CSS
+
+
+# --- JSON export & task card rendering tests ---
+
+
+def test_build_export_filename_sanitizes_and_defaults():
+    assert app.build_export_filename("Sample NDA Demo") == "sample_nda_demo_riskloop_results.json"
+    assert app.build_export_filename("my contract (v2).txt") == "my_contract_v2_riskloop_results.json"
+    assert app.build_export_filename("") == "contract_riskloop_results.json"
+
+
+def test_serialize_prediction_json_preserves_schema():
+    import json
+
+    pred = _make_fake_prediction("Liability capped at $100.", detected=True)
+    raw_json = app.serialize_prediction_json(pred)
+    parsed = json.loads(raw_json)
+    assert parsed == pred
+
+
+def test_render_task_card_html_detected_and_not_detected():
+    detected_html = app.render_task_card_html(
+        "Cap On Liability",
+        {
+            "detected": True,
+            "model_score": 3.141593,
+            "model": "run_03",
+            "seed": 44,
+            "character_start": 0,
+            "character_end": 28,
+            "predicted_text": "Cap <script>alert(1)</script>",
+        },
+    )
+    assert "card-detected" in detected_html
+    assert "badge-detected" in detected_html
+    assert "DETECTED" in detected_html
+    assert "Uncalibrated Logit Score" in detected_html
+    assert "+3.141593" in detected_html
+    assert "<script>" not in detected_html
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in detected_html
+
+    neg_html = app.render_task_card_html(
+        "Anti-Assignment",
+        {
+            "detected": False,
+            "model_score": -1.25,
+            "model": "run_04",
+            "seed": 42,
+            "character_start": None,
+            "character_end": None,
+            "predicted_text": None,
+        },
+    )
+    assert "card-not-detected" in neg_html
+    assert "badge-not-detected" in neg_html
+    assert "NOT DETECTED" in neg_html
+    assert "No supporting span extracted." in neg_html
+
+
+def test_render_task_card_html_validates_offsets_and_substring():
+    contract = "Section 1. Liability shall not exceed $50,000."
+    start = contract.index("Liability")
+    end = contract.index("$50,000.") + len("$50,000.")
+    valid_text = contract[start:end]
+
+    # Valid matching evidence and offsets
+    valid_html = app.render_task_card_html(
+        "Cap On Liability",
+        {
+            "detected": True,
+            "model_score": 4.25,
+            "model": "run_03",
+            "seed": 44,
+            "character_start": start,
+            "character_end": end,
+            "predicted_text": valid_text,
+        },
+        orig_text=contract,
+    )
+    assert f"[{start} .. {end}]" in valid_html
+    assert valid_text in valid_html
+    assert "Warning:" not in valid_html
+
+    # Valid offsets, mismatched substring -> suppress snippet & offsets, preserve status & score
+    mismatch_html = app.render_task_card_html(
+        "Cap On Liability",
+        {
+            "detected": True,
+            "model_score": 4.25,
+            "model": "run_03",
+            "seed": 44,
+            "character_start": start,
+            "character_end": end,
+            "predicted_text": "Fabricated or mismatched clause.",
+        },
+        orig_text=contract,
+    )
+    assert "DETECTED" in mismatch_html
+    assert "+4.250000" in mismatch_html
+    assert "Offsets:" not in mismatch_html
+    assert "Fabricated or mismatched clause." not in mismatch_html
+    assert "Warning: Evidence text and character offsets are inconsistent" in mismatch_html
+
+    # Out-of-bounds offsets -> suppress snippet & offsets, preserve status & score
+    oob_html = app.render_task_card_html(
+        "Cap On Liability",
+        {
+            "detected": True,
+            "model_score": 4.25,
+            "model": "run_03",
+            "seed": 44,
+            "character_start": 0,
+            "character_end": 999,
+            "predicted_text": valid_text,
+        },
+        orig_text=contract,
+    )
+    assert "DETECTED" in oob_html
+    assert "+4.250000" in oob_html
+    assert "Offsets:" not in oob_html
+    assert valid_text not in oob_html
+    assert "Warning: Evidence text and character offsets are inconsistent" in oob_html
+
+
+def test_streamlit_theme_config_matches_design_palette():
+    cfg_path = REPO_ROOT / ".streamlit" / "config.toml"
+    content = cfg_path.read_text(encoding="utf-8")
+    assert "maxUploadSize = 1" in content
+    assert "gatherUsageStats = false" in content
+    assert 'primaryColor = "#0D9488"' in content
+    assert 'backgroundColor = "#F8FAFC"' in content
+    assert 'secondaryBackgroundColor = "#FFFFFF"' in content
+    assert 'textColor = "#0F172A"' in content
+
+
 # --- Lightweight Streamlit AppTest workflows (fully mocked) ---
 
 
@@ -170,11 +345,16 @@ def test_streamlit_apptest_workflows_and_stale_clearing():
         at = AppTest.from_file(app_path, default_timeout=15)
         at.run()
 
+        # 0. Initial empty state is shown before analysis
+        assert "prediction" not in at.session_state
+        assert any("Ready to Analyze a Contract" in m.value for m in at.markdown)
+
         # 1. Successful analysis on default sample contract (negative prediction -> no evidence highlight)
         at.button[0].click().run()
         assert "prediction" in at.session_state
         assert mock_predictor.predict.call_count == 1
         assert any("No target risk clauses were detected" in i.value for i in at.info)
+        assert not any("Ready to Analyze a Contract" in m.value for m in at.markdown)
 
         # 2. Unchanged input preserves valid results across rerun
         at.run()
