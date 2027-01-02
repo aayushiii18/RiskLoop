@@ -53,3 +53,33 @@ No authentication tokens are required for runtime inference because both `nlpaue
 - **Streamlit Community Cloud risk:** Free-tier containers typically have tight RAM ceilings (often ~`1 GB`–`2 GB`), which may trigger **out-of-memory (OOM) kills** when loading all three Legal-BERT models simultaneously.
   - For reliable public hosting without code changes, deploy on a CPU container with at least **4 GB RAM** (minimum recommended) or implement sequential model unloading/reloading in a future optimization phase.
 - **Public demo privacy:** Use only non-confidential, synthetic, or sample contracts in public deployments.
+
+---
+
+## 6. Live Deployment Verification (Streamlit Community Cloud)
+
+- **Live URL:** [https://riskloop-ai.streamlit.app/](https://riskloop-ai.streamlit.app/)
+- **Deployment Status:** Deployed and operational on Streamlit Community Cloud.
+- **Deployed Runtime:** Python `3.14` (live deployment succeeded on Python `3.14`; `requirements.txt` remains pinned to the Kaggle-validated `3.13.18` package versions).
+
+### Observed NDA Sample Inference (`examples/sample_contract_nda.txt`)
+
+| Metric / Task | Observed Value |
+| :--- | :--- |
+| **Document Length** | `1,439` characters |
+| **Chunks Processed** | `1` |
+| **Cap On Liability** (`run_03`, Seed `44`) | `11.427670` (uncalibrated logit delta) |
+| **Anti-Assignment** (`run_04`, Seed `42`) | `8.285488` (uncalibrated logit delta) |
+| **Termination For Convenience** (`run_07`, Seed `42`) | `11.516329` (uncalibrated logit delta) |
+
+### Manually Confirmed Functional Checks
+The following end-to-end workflows were manually verified on the live deployment:
+- Warm inference (cached predictor reuse)
+- Sample contract selection
+- Pasted text input
+- File upload (`.txt`)
+- JSON result export (`Download JSON Results`)
+- Input validation handling
+
+### Scope Distinction
+These live checks constitute **functional smoke testing only**. They are **not** a held-out accuracy evaluation, a benchmark of runtime latency or memory usage on Streamlit Community Cloud, or a concurrent/production load test.

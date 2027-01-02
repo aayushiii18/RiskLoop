@@ -1,5 +1,7 @@
 # RiskLoop — Contract-Risk Evaluation Framework on CUAD
 
+**Live Demo:** [riskloop-ai.streamlit.app](https://riskloop-ai.streamlit.app/) — interactive contract clause detection powered by verified Condition A Legal-BERT checkpoints hosted on Hugging Face Hub (`docs/streamlit_deployment.md`).
+
 **RiskLoop** is a controlled machine learning evaluation framework built on the **Contract Understanding Atticus Dataset (CUAD)** to test whether a shared multi-task Legal-BERT representation improves contract clause risk detection over independent single-task models—under strict contract-level splitting, configuration locking, and test-set isolation controls.
 
 > **Research Status:** Exploratory evaluation framework adhering to **RiskLoop SRD v1.1**. Phase 5C validation decision analysis is complete and preserved (`reports/experiments/decision_analysis.json`), showing that the joint multi-task architecture triggered the pre-registered regression veto across all three tasks. Original Phase 5B checkpoints were not persisted from ephemeral container storage (`reports/experiments/phase6_provenance.md`); protocol-faithful reproduced Condition A checkpoints (`run_03`, `run_04`, `run_07`) are hosted on Hugging Face (`aayushiii18/riskloop-representative-checkpoints` @ `def64f6384ce366b08c6b318dcf149837cb30abb`) and validated in [`docs/deployment_validation.md`](docs/deployment_validation.md). This framework is **not** a production legal review tool.
@@ -312,7 +314,8 @@ RiskLoop/
 │   ├── preprocessing_config_lock.md        # Locked preprocessing stats & negative sampling analysis
 │   ├── phase_5a_architecture_design.md     # Model architecture & logit decoding freeze spec
 │   ├── deployment_validation.md            # Cloud CPU benchmark, memory, & integrity report
-│   └── phase6_recovery_audit.md            # Phase 6 provenance & recovery audit closure
+│   ├── phase6_recovery_audit.md            # Phase 6 provenance & recovery audit closure
+│   └── streamlit_deployment.md             # Streamlit Community Cloud deployment guide & live record
 ├── examples/
 │   ├── sample_contract_nda.txt             # Sample NDA contract for CLI/UI testing
 │   └── sample_contract_services.txt        # Sample services agreement for CLI/UI testing
