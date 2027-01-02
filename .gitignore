@@ -62,3 +62,7 @@ srd_extracted.txt
 # Local workspace scratch
 scratch/
 
+# Secrets & environment files
+.env
+.streamlit/secrets.toml
+

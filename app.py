@@ -890,6 +890,11 @@ def main():
         f"Max upload: 1 MB (<code>.txt</code>, UTF-8 / UTF-8 BOM)<br>"
         f"Max length: {MAX_CONTRACT_CHARS:,} characters<br>"
         f"<span style='color:#64748B;'>Safety limits, not measured model capacity.</span>"
+        f"</div>"
+        f'<div class="sidebar-note">'
+        f"<strong>Public Demo Privacy Notice</strong><br>"
+        f"Do not upload confidential, privileged, or personally identifiable documents. "
+        f"Use non-confidential or sample contracts only."
         f"</div>",
         unsafe_allow_html=True,
     )

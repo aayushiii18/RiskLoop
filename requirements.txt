@@ -1,0 +1,9 @@
+# Minimal CPU-only deployment dependencies for Streamlit Community Cloud.
+# Recommended Python version: 3.13 (verified on Kaggle Linux CPU with Python 3.13.18).
+--extra-index-url https://download.pytorch.org/whl/cpu
+
+torch==2.11.0+cpu
+transformers==5.20.2
+huggingface_hub==1.33.0
+streamlit==1.69.0
+numpy>=1.21.0
