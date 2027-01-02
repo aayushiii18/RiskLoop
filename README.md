@@ -1,5 +1,7 @@
 # RiskLoop — Contract-Risk Evaluation Framework on CUAD
 
+[![RiskLoop CI](https://github.com/aayushiii18/RiskLoop/actions/workflows/ci.yml/badge.svg)](https://github.com/aayushiii18/RiskLoop/actions/workflows/ci.yml)
+
 **Live Demo:** [riskloop-ai.streamlit.app](https://riskloop-ai.streamlit.app/) — interactive contract clause detection powered by verified Condition A Legal-BERT checkpoints hosted on Hugging Face Hub (`docs/streamlit_deployment.md`).
 
 **RiskLoop** is a controlled machine learning evaluation framework built on the **Contract Understanding Atticus Dataset (CUAD)** to test whether a shared multi-task Legal-BERT representation improves contract clause risk detection over independent single-task models—under strict contract-level splitting, configuration locking, and test-set isolation controls.
@@ -283,10 +285,15 @@ pytest -v
 pytest -p no:locust -v
 ```
 
-### Test Scope & Dataset Dependencies
-The test suite contains **91 tests across 17 modules**:
-- **87 tests** passed on Kaggle CPU (where gitignored CUAD dataset files are absent), including all **26 inference tests** covering resolution priority, pinned Hugging Face revision, integrity verification, safe `weights_only=True` deserialization, strict loading, CLI error handling, and no-download startup checks.
-- **4 tests** intentionally require gitignored CUAD dataset artifacts and passed locally in **`84.74s`** (not run together as a single 91/91 execution):
+### Automated CI & Test Scope
+The test suite contains **114 tests across 18 modules**:
+- **Automated GitHub Actions CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):** Runs on `ubuntu-latest` with Python `3.13` and CPU-only PyTorch (`requirements.txt` + `.[dev]`), executing:
+  ```bash
+  python -m pytest --ignore=tests/test_cuad_audit.py -k "not test_processed_dataset_files_integrity" -v
+  ```
+  - Covers **110 tests** (standalone protocol/config/evaluation tests, mocked ML/inference tests, and Streamlit UI helper/`AppTest` tests in `tests/test_app_helpers.py`).
+  - Verified passing in GitHub Actions run [`53286954295`](https://github.com/aayushiii18/RiskLoop/actions/runs/53286954295) (`10:50:16Z`–`10:51:46Z`, `90s` total job duration, conclusion: `success`).
+- **4 dataset-dependent tests excluded from CI** (require gitignored CUAD v1 files not stored in Git; passed locally in **`84.74s`**):
   - `tests/test_cuad_audit.py` (3 tests): requires `data/raw/CUAD_v1.json`.
   - `tests/test_preprocessing.py::test_processed_dataset_files_integrity` (1 test): requires `data/processed/{train,val,test}_chunks.json`.
 
