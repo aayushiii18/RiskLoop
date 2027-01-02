@@ -286,13 +286,14 @@ pytest -p no:locust -v
 ```
 
 ### Automated CI & Test Scope
-The test suite contains **114 tests across 18 modules**:
+The test suite contains **118 tests across 18 modules**:
 - **Automated GitHub Actions CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):** Runs on `ubuntu-latest` with Python `3.13` and CPU-only PyTorch (`requirements.txt` + `.[dev]`), executing:
   ```bash
   python -m pytest --ignore=tests/test_cuad_audit.py -k "not test_processed_dataset_files_integrity" -v
   ```
-  - Covers **110 tests** (standalone protocol/config/evaluation tests, mocked ML/inference tests, and Streamlit UI helper/`AppTest` tests in `tests/test_app_helpers.py`).
-  - Verified passing in GitHub Actions run [`53286954295`](https://github.com/aayushiii18/RiskLoop/actions/runs/53286954295) (`10:50:16Z`–`10:51:46Z`, `90s` total job duration, conclusion: `success`).
+  - Covers **114 tests** (standalone protocol/config/evaluation tests, mocked ML/inference tests, deterministic chunk-selection/boundary regression tests, and Streamlit UI helper/`AppTest` tests in `tests/test_app_helpers.py`).
+  - Verified passing in PR #2 CI run [`53309095288`](https://github.com/aayushiii18/RiskLoop/actions/runs/53309095288) (`114 passed, 1 deselected, 32 warnings in 17.73s`; total job `1m29s`, conclusion: `success`).
+  - Historical first CI run [`53286954295`](https://github.com/aayushiii18/RiskLoop/actions/runs/53286954295) passed with its original `110`-test scope (`90s` total job duration, conclusion: `success`).
 - **4 dataset-dependent tests excluded from CI** (require gitignored CUAD v1 files not stored in Git; passed locally in **`84.74s`**):
   - `tests/test_cuad_audit.py` (3 tests): requires `data/raw/CUAD_v1.json`.
   - `tests/test_preprocessing.py::test_processed_dataset_files_integrity` (1 test): requires `data/processed/{train,val,test}_chunks.json`.
