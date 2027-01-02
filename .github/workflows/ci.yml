@@ -1,0 +1,55 @@
+name: RiskLoop CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: CPU Test Suite (Python 3.13)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: "pip"
+          cache-dependency-path: |
+            requirements.txt
+            pyproject.toml
+
+      - name: Cache Hugging Face tokenizer & config metadata
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface/hub
+          key: hf-legal-bert-meta-v1-${{ hashFiles('pyproject.toml') }}
+          restore-keys: |
+            hf-legal-bert-meta-v1-
+
+      - name: Install CPU deployment requirements and dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install -e ".[dev]"
+
+      - name: Verify CPU-only PyTorch installation
+        run: |
+          python -c "import torch; print('torch:', torch.__version__, 'cuda:', torch.version.cuda); assert torch.version.cuda is None and not torch.cuda.is_available(), 'Expected CPU-only PyTorch'"
+
+      - name: Run standalone, mocked ML, inference, and UI test suite (110 tests)
+        # Excludes only the 4 tests requiring gitignored CUAD raw/processed dataset files:
+        #   - tests/test_cuad_audit.py (3 tests)
+        #   - tests/test_preprocessing.py::test_processed_dataset_files_integrity (1 test)
+        run: |
+          python -m pytest --ignore=tests/test_cuad_audit.py -k "not test_processed_dataset_files_integrity" -v
