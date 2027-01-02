@@ -47,7 +47,7 @@ jobs:
         run: |
           python -c "import torch; print('torch:', torch.__version__, 'cuda:', torch.version.cuda); assert torch.version.cuda is None and not torch.cuda.is_available(), 'Expected CPU-only PyTorch'"
 
-      - name: Run standalone, mocked ML, inference, and UI test suite (110 tests)
+      - name: Run standalone, mocked ML, inference, and UI test suite
         # Excludes only the 4 tests requiring gitignored CUAD raw/processed dataset files:
         #   - tests/test_cuad_audit.py (3 tests)
         #   - tests/test_preprocessing.py::test_processed_dataset_files_integrity (1 test)

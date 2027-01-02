@@ -464,3 +464,212 @@ def test_strict_load_rejects_mismatched_state_dict(tmp_path):
     with patch("riskloop.inference.loader.torch.load", return_value={"unexpected.key": torch.zeros(1)}):
         with pytest.raises(RuntimeError, match="Failed to load checkpoint weights"):
             loader.load_model_for_task("Cap On Liability", checkpoint_path=fake_ckpt, pretrained=False)
+
+
+# --- Phase 6.3A: Deterministic Inference Regression Tests ---
+
+_EXPECTED_TASK_KEYS = {
+    "task",
+    "detected",
+    "model_score",
+    "best_chunk_index",
+    "character_start",
+    "character_end",
+    "predicted_text",
+    "model",
+    "seed",
+}
+
+
+def _make_stub_predictor() -> RiskLoopPredictor:
+    """Create a lightweight RiskLoopPredictor without loading tokenizer or model weights."""
+    predictor = RiskLoopPredictor.__new__(RiskLoopPredictor)
+    predictor.device = torch.device("cpu")
+    predictor.loaded_models = {}
+    return predictor
+
+
+def _make_synthetic_chunk(chunk_idx: int, token_offsets: list, char_start: int, char_end: int) -> dict:
+    """Build a 512-token synthetic chunk dict with controlled character offsets."""
+    seq_len = 512
+    offsets = [[0, 0]] + [list(o) for o in token_offsets] + [[0, 0]]
+    n_valid = len(offsets)
+    pad_len = seq_len - n_valid
+    offsets.extend([[0, 0]] * pad_len)
+    return {
+        "chunk_idx": chunk_idx,
+        "input_ids": [101] + [1000] * len(token_offsets) + [102] + [0] * pad_len,
+        "attention_mask": [1] * n_valid + [0] * pad_len,
+        "token_type_ids": [0] * seq_len,
+        "chunk_offsets": offsets,
+        "char_start": char_start,
+        "char_end": char_end,
+    }
+
+
+def _make_controlled_model(per_chunk_specs: list):
+    """Return a callable mock model emitting deterministic start/end logits per chunk.
+
+    Each spec is (no_answer_start, no_answer_end, span_tok_start, span_tok_end, span_start_logit, span_end_logit).
+    """
+    def _forward(input_ids, attention_mask, token_type_ids):
+        batch_size, seq_len = input_ids.shape
+        start_logits = torch.full((batch_size, seq_len), -50.0, dtype=torch.float32)
+        end_logits = torch.full((batch_size, seq_len), -50.0, dtype=torch.float32)
+        for b, (na_s, na_e, s_idx, e_idx, s_val, e_val) in enumerate(per_chunk_specs):
+            start_logits[b, 0] = na_s
+            end_logits[b, 0] = na_e
+            start_logits[b, s_idx] = s_val
+            end_logits[b, e_idx] = e_val
+        return {"start_logits": start_logits, "end_logits": end_logits}
+
+    return _forward
+
+
+def test_predict_task_selects_highest_scoring_later_overlapping_chunk():
+    """Later overlapping chunk with higher logit delta must win and slice exact original text."""
+    contract = "Intro text. Shared preamble. Liability capped at $100,000. Closing terms."
+    shared_start = contract.index("Shared preamble.")
+    target = "Liability capped at $100,000."
+    t_start = contract.index(target)
+    t_end = t_start + len(target)
+
+    # Chunk 0 covers Intro + Shared + target
+    chunk0 = _make_synthetic_chunk(
+        0,
+        [[0, 11], [shared_start, shared_start + 16], [t_start, t_end]],
+        char_start=0,
+        char_end=t_end,
+    )
+    # Chunk 1 overlaps on Shared + target + Closing
+    chunk1 = _make_synthetic_chunk(
+        1,
+        [[shared_start, shared_start + 16], [t_start, t_end], [t_end + 1, len(contract)]],
+        char_start=shared_start,
+        char_end=len(contract),
+    )
+
+    predictor = _make_stub_predictor()
+    # Chunk 0 score: (1.0 + 1.0) - (0.0 + 0.0) = +2.0
+    # Chunk 1 score: (3.5 + 3.0) - (0.0 + 0.0) = +6.5 (winner, token index 2..2)
+    stub_model = _make_controlled_model([
+        (0.0, 0.0, 3, 3, 1.0, 1.0),
+        (0.0, 0.0, 2, 2, 3.5, 3.0),
+    ])
+    predictor.loaded_models["Cap On Liability"] = stub_model
+
+    res = predictor.predict_task_for_chunks("Cap On Liability", contract, [chunk0, chunk1])
+    assert set(res.keys()) == _EXPECTED_TASK_KEYS
+    assert res["task"] == "Cap On Liability"
+    assert res["detected"] is True
+    assert res["best_chunk_index"] == 1
+    assert res["model_score"] == 6.5
+    assert res["character_start"] == t_start
+    assert res["character_end"] == t_end
+    assert res["predicted_text"] == target
+    assert contract[res["character_start"]:res["character_end"]] == res["predicted_text"]
+    assert res["model"] == "run_03"
+    assert res["seed"] == 44
+
+
+def test_predict_task_negative_score_returns_no_evidence():
+    """Negative logit delta must return detected=False with null evidence fields."""
+    contract = "Section 2. Neither party may assign this Agreement."
+    chunk = _make_synthetic_chunk(0, [[0, 10], [11, len(contract)]], 0, len(contract))
+
+    predictor = _make_stub_predictor()
+    # Score: (1.0 + 0.5) - (2.0 + 1.0) = -1.5
+    predictor.loaded_models["Anti-Assignment"] = _make_controlled_model([
+        (2.0, 1.0, 2, 2, 1.0, 0.5),
+    ])
+
+    res = predictor.predict_task_for_chunks("Anti-Assignment", contract, [chunk])
+    assert set(res.keys()) == _EXPECTED_TASK_KEYS
+    assert res["detected"] is False
+    assert res["model_score"] == -1.5
+    assert res["best_chunk_index"] == 0
+    assert res["character_start"] is None
+    assert res["character_end"] is None
+    assert res["predicted_text"] is None
+    assert res["model"] == "run_04"
+    assert res["seed"] == 42
+
+
+def test_predict_task_zero_score_boundary_is_not_detected():
+    """Exactly-zero logit delta must NOT trigger detection (strict best_score > 0.0 rule)."""
+    contract = "Section 3. Either party may terminate on thirty days notice."
+    chunk = _make_synthetic_chunk(0, [[0, 10], [11, len(contract)]], 0, len(contract))
+
+    predictor = _make_stub_predictor()
+    # Score: (2.0 + 2.0) - (2.0 + 2.0) = 0.0 exactly
+    predictor.loaded_models["Termination For Convenience"] = _make_controlled_model([
+        (2.0, 2.0, 2, 2, 2.0, 2.0),
+    ])
+
+    res = predictor.predict_task_for_chunks("Termination For Convenience", contract, [chunk])
+    assert set(res.keys()) == _EXPECTED_TASK_KEYS
+    assert res["detected"] is False
+    assert res["model_score"] == 0.0
+    assert res["character_start"] is None
+    assert res["character_end"] is None
+    assert res["predicted_text"] is None
+    assert res["model"] == "run_07"
+    assert res["seed"] == 42
+
+
+def test_predict_schema_consistency_across_tasks_and_outcomes():
+    """Full predict() must produce a consistent schema across positive, zero, and negative tasks."""
+    contract = "Alpha clause. Beta liability capped at $50. Gamma end."
+    target = "Beta liability capped at $50."
+    t_start = contract.index(target)
+    t_end = t_start + len(target)
+
+    chunk0 = _make_synthetic_chunk(0, [[0, 13], [t_start, t_end]], 0, t_end)
+    chunk1 = _make_synthetic_chunk(1, [[t_start, t_end], [t_end + 1, len(contract)]], t_start, len(contract))
+
+    predictor = _make_stub_predictor()
+    predictor.loaded_models = {
+        "Cap On Liability": _make_controlled_model([
+            (0.0, 0.0, 2, 2, 0.5, 0.5),  # +1.0
+            (0.0, 0.0, 1, 1, 2.5, 2.5),  # +5.0 (winner)
+        ]),
+        "Anti-Assignment": _make_controlled_model([
+            (1.5, 1.5, 2, 2, 1.5, 1.5),  # 0.0 (boundary)
+            (1.5, 1.5, 1, 1, 1.0, 1.0),  # -1.0
+        ]),
+        "Termination For Convenience": _make_controlled_model([
+            (2.0, 1.0, 2, 2, 0.5, 0.5),  # -2.0
+            (2.0, 1.0, 1, 1, 0.0, 0.0),  # -3.0
+        ]),
+    }
+
+    with patch.object(predictor, "tokenize_and_chunk", return_value=[chunk0, chunk1]):
+        payload = predictor.predict(contract)
+
+    assert set(payload.keys()) == {"contract_length_chars", "num_chunks", "model_version", "tasks"}
+    assert payload["contract_length_chars"] == len(contract)
+    assert payload["num_chunks"] == 2
+    assert set(payload["tasks"].keys()) == set(REPRESENTATIVE_RUN_MAPPING.keys())
+
+    for task_name, res in payload["tasks"].items():
+        assert set(res.keys()) == _EXPECTED_TASK_KEYS
+        assert res["task"] == task_name
+        assert res["model"] == REPRESENTATIVE_RUN_MAPPING[task_name]["run_name"]
+        assert res["seed"] == REPRESENTATIVE_RUN_MAPPING[task_name]["seed"]
+
+    cap = payload["tasks"]["Cap On Liability"]
+    assert cap["detected"] is True
+    assert cap["best_chunk_index"] == 1
+    assert cap["model_score"] == 5.0
+    assert cap["predicted_text"] == target
+    assert contract[cap["character_start"]:cap["character_end"]] == target
+
+    anti = payload["tasks"]["Anti-Assignment"]
+    assert anti["detected"] is False
+    assert anti["model_score"] == 0.0
+    assert anti["predicted_text"] is None
+
+    term = payload["tasks"]["Termination For Convenience"]
+    assert term["detected"] is False
+    assert term["model_score"] == -2.0
+    assert term["predicted_text"] is None
